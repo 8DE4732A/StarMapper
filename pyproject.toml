@@ -1,0 +1,14 @@
+[project]
+name = "starmapper"
+version = "0.1.0"
+description = "Star field photography annotation service using Astrometry.net"
+readme = "spec.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+    "astroquery>=0.4.7",
+    "astropy>=6.0",
+    "pillow>=10.0",
+]

@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StarMapper - 星空标注</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0a0a1a; }
+    .drop-zone {
+      border: 2px dashed #334155;
+      transition: border-color 0.2s, background 0.2s;
+    }
+    .drop-zone.dragover {
+      border-color: #06b6d4;
+      background: rgba(6, 182, 212, 0.05);
+    }
+    .pulse-ring {
+      animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+    @keyframes pulse-ring {
+      0% { transform: scale(0.9); opacity: 0.7; }
+      50% { transform: scale(1); opacity: 1; }
+      100% { transform: scale(0.9); opacity: 0.7; }
+    }
+    .tab-active {
+      border-bottom: 2px solid #06b6d4;
+      color: #06b6d4;
+    }
+    .result-img {
+      max-height: 70vh;
+      object-fit: contain;
+    }
+  </style>
+</head>
+<body class="min-h-screen text-gray-200 flex flex-col items-center">
+
+  <!-- Header -->
+  <header class="w-full max-w-3xl mx-auto pt-10 pb-6 px-4 text-center">
+    <h1 class="text-3xl font-bold tracking-tight text-white">
+      &#9733; StarMapper
+    </h1>
+    <p class="mt-2 text-gray-400 text-sm">
+      上传星空照片，自动解析并绘制星座连线
+    </p>
+  </header>
+
+  <!-- Main content -->
+  <main class="w-full max-w-3xl mx-auto px-4 flex-1">
+
+    <!-- Upload area -->
+    <div id="upload-section">
+      <div id="drop-zone" class="drop-zone rounded-xl p-12 text-center cursor-pointer hover:border-cyan-500/50">
+        <div class="flex flex-col items-center gap-3">
+          <svg class="w-12 h-12 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
+              d="M12 16V4m0 0L8 8m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"/>
+          </svg>
+          <p class="text-gray-400">拖拽星空照片到此处，或<span class="text-cyan-400 underline">点击浏览</span></p>
+          <p class="text-xs text-gray-600">支持 JPEG / PNG，最大 20MB</p>
+        </div>
+        <input id="file-input" type="file" accept="image/jpeg,image/png" class="hidden" />
+      </div>
+    </div>
+
+    <!-- Progress area -->
+    <div id="progress-section" class="hidden mt-8 text-center">
+      <div class="inline-flex items-center gap-3 text-cyan-400">
+        <div class="w-5 h-5 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin"></div>
+        <span id="progress-text">上传中…</span>
+      </div>
+      <p class="mt-3 text-xs text-gray-500" id="progress-hint"></p>
+    </div>
+
+    <!-- Error area -->
+    <div id="error-section" class="hidden mt-8">
+      <div class="bg-red-900/30 border border-red-800/50 rounded-xl p-5 text-center">
+        <p class="text-red-300" id="error-text"></p>
+        <button id="retry-btn"
+          class="mt-4 px-5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg text-sm transition">
+          重新上传
+        </button>
+      </div>
+    </div>
+
+    <!-- Result area -->
+    <div id="result-section" class="hidden mt-8">
+      <div class="flex justify-center gap-6 mb-5">
+        <button class="tab-btn tab-active pb-1 text-sm font-medium transition" data-tab="annotated">
+          标注图
+        </button>
+        <button class="tab-btn pb-1 text-sm font-medium text-gray-500 hover:text-gray-300 transition" data-tab="original">
+          原图
+        </button>
+      </div>
+      <div class="flex justify-center rounded-xl overflow-hidden bg-black/40">
+        <img id="result-img" class="result-img" alt="结果" />
+      </div>
+      <div class="text-center mt-5">
+        <a id="download-btn" download
+          class="inline-block px-5 py-2 bg-cyan-700 hover:bg-cyan-600 text-white rounded-lg text-sm transition">
+          下载标注图
+        </a>
+        <button id="new-upload-btn"
+          class="ml-3 px-5 py-2 bg-gray-800 hover:bg-gray-700 text-gray-200 rounded-lg text-sm transition">
+          上传新照片
+        </button>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="w-full max-w-3xl mx-auto px-4 py-6 text-center text-xs text-gray-600">
+    Powered by Astrometry.net &amp; Astropy
+  </footer>
+
+  <script>
+    const $ = (sel) => document.querySelector(sel);
+    const show = (el) => el.classList.remove('hidden');
+    const hide = (el) => el.classList.add('hidden');
+
+    const dropZone = $('#drop-zone');
+    const fileInput = $('#file-input');
+    const uploadSection = $('#upload-section');
+    const progressSection = $('#progress-section');
+    const progressText = $('#progress-text');
+    const progressHint = $('#progress-hint');
+    const errorSection = $('#error-section');
+    const errorText = $('#error-text');
+    const resultSection = $('#result-section');
+    const resultImg = $('#result-img');
+    const downloadBtn = $('#download-btn');
+
+    let currentUrls = { original: '', annotated: '' };
+    let currentTab = 'annotated';
+
+    // Drag & drop
+    dropZone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropZone.classList.add('dragover');
+    });
+    dropZone.addEventListener('dragleave', () => {
+      dropZone.classList.remove('dragover');
+    });
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      const file = e.dataTransfer.files[0];
+      if (file) handleFile(file);
+    });
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files[0]) handleFile(fileInput.files[0]);
+    });
+
+    // Reset
+    function resetUI() {
+      hide(progressSection);
+      hide(errorSection);
+      hide(resultSection);
+      show(uploadSection);
+      fileInput.value = '';
+    }
+
+    $('#retry-btn').addEventListener('click', resetUI);
+    $('#new-upload-btn').addEventListener('click', resetUI);
+
+    // Tab switching
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        currentTab = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach((b) => {
+          b.classList.remove('tab-active', 'text-cyan-400');
+          b.classList.add('text-gray-500');
+        });
+        btn.classList.add('tab-active');
+        btn.classList.remove('text-gray-500');
+        resultImg.src = currentUrls[currentTab];
+      });
+    });
+
+    // Upload & poll
+    async function handleFile(file) {
+      hide(uploadSection);
+      hide(errorSection);
+      hide(resultSection);
+      show(progressSection);
+      progressText.textContent = '上传中…';
+      progressHint.textContent = '';
+
+      const formData = new FormData();
+      formData.append('file', file);
+
+      let jobId;
+      try {
+        const resp = await fetch('/upload', { method: 'POST', body: formData });
+        if (!resp.ok) {
+          const err = await resp.json();
+          throw new Error(err.detail || '上传失败');
+        }
+        const data = await resp.json();
+        jobId = data.job_id;
+      } catch (e) {
+        showError(e.message);
+        return;
+      }
+
+      progressText.textContent = '解析中…';
+      progressHint.textContent = 'Astrometry.net 正在分析星空，可能需要 1-3 分钟';
+      pollStatus(jobId);
+    }
+
+    function pollStatus(jobId) {
+      const timer = setInterval(async () => {
+        try {
+          const resp = await fetch(`/status/${jobId}`);
+          const data = await resp.json();
+
+          if (data.status === 'processing') {
+            progressText.textContent = '解析中…';
+          } else if (data.status === 'success') {
+            clearInterval(timer);
+            progressText.textContent = '绘制完成！';
+            await showResult(jobId);
+          } else if (data.status === 'failed') {
+            clearInterval(timer);
+            showError(data.error_message || '解析失败，请检查图片是否为清晰的星空照片');
+          }
+        } catch (e) {
+          clearInterval(timer);
+          showError('网络错误，请重试');
+        }
+      }, 3000);
+    }
+
+    async function showResult(jobId) {
+      try {
+        const resp = await fetch(`/result/${jobId}`);
+        const data = await resp.json();
+        currentUrls.original = data.original_url;
+        currentUrls.annotated = data.annotated_url;
+
+        resultImg.src = currentUrls.annotated;
+        downloadBtn.href = currentUrls.annotated;
+
+        hide(progressSection);
+        show(resultSection);
+
+        // Reset tab
+        currentTab = 'annotated';
+        document.querySelectorAll('.tab-btn').forEach((b) => {
+          b.classList.remove('tab-active');
+          b.classList.add('text-gray-500');
+        });
+        document.querySelector('[data-tab="annotated"]').classList.add('tab-active');
+        document.querySelector('[data-tab="annotated"]').classList.remove('text-gray-500');
+      } catch (e) {
+        showError('获取结果失败');
+      }
+    }
+
+    function showError(msg) {
+      hide(progressSection);
+      hide(uploadSection);
+      errorText.textContent = msg;
+      show(errorSection);
+    }
+  </script>
+</body>
+</html>
